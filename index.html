@@ -126,15 +126,29 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
   }
   function setStatus(msg,type=""){ $("status").className="status "+type; $("status").textContent=msg; }
   function findTag(id){ return allTags.find(t=>t.id===id); }
+  const STAGES=["Підготовка матриць","Фарбування","Вакуумування","Склейка виробів"];
+  function passed(id,stage){ return events.some(e=>e.kind==="half"&&e.tagId===id&&e.area===stage); }
+  // Для склейки обидві половинки матриці мають пройти попередній етап.
+  function orderError(t){
+    const i=STAGES.indexOf(area()); if(i<1) return null;
+    const prev=STAGES[i-1];
+    const need=area()==="Склейка виробів"?allTags.filter(x=>x.part.id===t.part.id):[t];
+    const missing=need.filter(x=>!passed(x.id,prev));
+    return missing.length?`Пропущено етап «${prev}»: ${missing.map(tagLabel).join("; ")}.`:null;
+  }
 
   function addScan(id, chosenProduct=null){
     const t=findTag(id);
     if(!t){ setStatus(`Невідома мітка: ${id}. Для прототипу дозволені тільки 12 міток комплекту №17.`,"error"); return; }
     if(area()!=="Склейка виробів"){
       if(scannedIds().has(id)){ setStatus(`Повторне сканування не зараховано: ${tagLabel(t)} вже є в ділянці «${area()}».`,"error"); return; }
+      const err=orderError(t);
+      if(err){ setStatus(err,"error"); return; }
       events.push({kind:"half",tagId:id,area:area(),label:tagLabel(t),time:new Date().toISOString()});
       save(); setStatus(`Зараховано: ${tagLabel(t)} · ${area()}.`,"ok"); return;
     }
+    const err=orderError(t);
+    if(err){ setStatus(err,"error"); return; }
     let product=t.part.product;
     if(t.part.keel){
       if(!chosenProduct){
