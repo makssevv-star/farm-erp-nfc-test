@@ -139,7 +139,10 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     if(t.part.keel){
       if(!chosenProduct){
         const options=t.part.keel==="left"?["Стабілізатор №1","Стабілізатор №2"]:["Стабілізатор №1","Стабілізатор №2","Рудер"];
-        showKeelChoice(t,options); return;
+        if(glueProducts().some(e=>e.matrixId===t.part.id)){ setStatus(`Матриця ${t.part.name} уже використана для склейки в комплекті №${SET_NO}.`,"error"); return; }
+        const free=options.filter(v=>!glueCounts()[v]);
+        if(!free.length){ setStatus(`Для матриці ${t.part.name} не залишилося незарахованих виробів.`,"error"); return; }
+        showKeelChoice(t,free); return;
       }
       product=chosenProduct;
     }
