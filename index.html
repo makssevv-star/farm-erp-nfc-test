@@ -39,6 +39,20 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
 <p class="sub">Тестовий комплект №17 · локальний прототип без запису в Google Sheets</p>
 
 <section class="panel">
+  <h2>0. Підключення до сервера (необов'язково)</h2>
+  <p class="note">Без підключення прототип працює локально. Вставте адресу сервера й особистий код (один раз на цьому телефоні).</p>
+  <label for="apiUrl">Адреса сервера</label>
+  <input id="apiUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" style="width:100%;box-sizing:border-box">
+  <label for="apiCode">Код доступу</label>
+  <input id="apiCode" type="password" autocomplete="off" style="width:100%;box-sizing:border-box">
+  <div class="row" style="margin-top:12px">
+    <button id="apiSave" class="primary">Підключити</button>
+    <button id="apiOff">Відключити</button>
+  </div>
+  <div id="apiStatus" class="status">Режим: локальний.</div>
+</section>
+
+<section class="panel">
   <h2>1. Робоча ділянка</h2>
   <label for="area">Оберіть ділянку перед початком сканування</label>
   <select id="area">
@@ -107,6 +121,39 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
   let reader = null;
   let scanning = false;
 
+  const API_KEY = "farm-erp-nfc-api";
+  const AREA_FULL = {"Підготовка матриць":"Ділянка підготовка — Підготовка матриць","Фарбування":"Фарбування","Вакуумування":"Вакуумування","Склейка виробів":"Ділянка підготовка — Склейка виробів"};
+  let api = {url:"", token:""};
+  try { api = Object.assign(api, JSON.parse(localStorage.getItem(API_KEY) || "{}")); } catch {}
+  let queue = Promise.resolve();
+  function serverOn(){ return !!(api.url && api.token); }
+  function apiStatus(msg,type=""){ $("apiStatus").className="status "+type; $("apiStatus").textContent=msg; }
+  function post(body){
+    return fetch(api.url,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},
+      body:JSON.stringify(Object.assign({token:api.token},body))}).then(r=>r.json());
+  }
+  function newId(){ return (crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2,12)); }
+  // Режим сервера: рішення приймає сервер, локальний список лише відображає результат.
+  function serverScan(t, product){
+    const a=area(), requestId=newId();
+    setStatus("Надсилаємо на сервер…");
+    queue=queue.then(async()=>{
+      let r=null;
+      for(let i=0;i<2&&!r;i++){
+        try{ r=await post({action:"scan",area:AREA_FULL[a],tag:t.id,requestId,product:product||undefined}); }
+        catch{ if(i){ setStatus("Немає зв'язку з сервером. НЕ зараховано: піднесіть мітку ще раз.","error"); return; } }
+      }
+      if(r.needChoice){ setStatus("Оберіть, що склеєно.",""); showKeelChoice(t,r.needChoice); return; }
+      if(!r.ok){ setStatus(r.msg||"Помилка сервера.","error"); return; }
+      if(r.cycle!==undefined){
+        if(a==="Склейка виробів") events.push({kind:"glue",tagId:t.id,matrixId:t.part.id,area:a,label:tagLabel(t),product:r.product,time:new Date().toISOString()});
+        else events.push({kind:"half",tagId:t.id,area:a,label:tagLabel(t),time:new Date().toISOString()});
+        save();
+      }
+      setStatus(r.msg,"ok");
+    });
+  }
+
   function load(){ try { events = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); } catch { events=[]; } }
   function save(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(events)); render(); }
   function area(){ return $("area").value; }
@@ -140,6 +187,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
   function addScan(id, chosenProduct=null){
     const t=findTag(id);
     if(!t){ setStatus(`Невідома мітка: ${id}. Для прототипу дозволені тільки 12 міток комплекту №17.`,"error"); return; }
+    if(serverOn()){ serverScan(t, chosenProduct); return; }
     if(area()!=="Склейка виробів"){
       if(scannedIds().has(id)){ setStatus(`Повторне сканування не зараховано: ${tagLabel(t)} вже є в ділянці «${area()}».`,"error"); return; }
       const err=orderError(t);
@@ -227,6 +275,23 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
       setStatus(`Не вдалося запустити NFC: ${err.name||"помилка"} — ${err.message||""}`,"error");
     }
   }
+  function showApi(){
+    $("apiUrl").value=api.url||""; $("apiCode").value="";
+    apiStatus(serverOn()?"Режим: СЕРВЕР. Сканування записуються в таблицю («NFC журнал»).":"Режим: локальний.", serverOn()?"ok":"");
+  }
+  $("apiSave").onclick=async()=>{
+    const url=$("apiUrl").value.trim(), token=$("apiCode").value.trim();
+    if(!/^https:\/\/script\.google\.com\/macros\/s\/[^\s]+\/exec$/.test(url)||!token){ apiStatus("Вкажіть адресу сервера (…/exec) і код доступу.","error"); return; }
+    apiStatus("Перевіряємо…");
+    const prev=api; api={url,token};
+    try{
+      const r=await post({action:"login"});
+      if(!r.ok){ api=prev; apiStatus(r.msg||"Вхід не виконано.","error"); return; }
+      try{ localStorage.setItem(API_KEY,JSON.stringify(api)); }catch{}
+      showApi(); apiStatus(`Підключено: ${r.name}. Режим: СЕРВЕР.`,"ok");
+    }catch{ api=prev; apiStatus("Немає зв'язку з сервером.","error"); }
+  };
+  $("apiOff").onclick=()=>{ api={url:"",token:""}; try{ localStorage.removeItem(API_KEY); }catch{} showApi(); };
   $("start").onclick=startScan;
   $("stop").onclick=()=>{scanning=false;reader=null;setStatus("Сканування зупинено. Записи збережені на цьому пристрої.");};
   $("area").onchange=()=>{const old=$("keelChoice");if(old)old.remove();render();setStatus(`Вибрана ділянка: ${area()}.`);};
@@ -234,6 +299,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
   $("reset").onclick=()=>{if(confirm("Видалити всі тестові записи цього прототипу на цьому пристрої?")){events=[];save();setStatus("Тестовий комплект очищено.");}};
   $("export").onclick=()=>{const blob=new Blob([JSON.stringify({setNo:SET_NO,events},null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`farm-erp-nfc-set-${SET_NO}.json`;a.click();URL.revokeObjectURL(a.href);};
   $("demo").onclick=()=>{
+    if(serverOn()){ setStatus("Демо вимкнено в режимі сервера: скануйте справжні мітки.","error"); return; }
     const missing=allTags.find(t=>!scannedIds().has(t.id));
     if(area()==="Склейка виробів"){
       const t=allTags.find(t=>t.part.id==="FU");
@@ -241,7 +307,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     } else if(missing) addScan(missing.id);
     else setStatus("Усі 12 половинок уже відскановані в цій ділянці.");
   };
-  load();render();
+  load();render();showApi();
 })();
 </script>
 </body>
