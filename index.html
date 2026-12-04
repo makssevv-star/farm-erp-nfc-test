@@ -50,6 +50,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     <button id="apiOff">Відключити</button>
   </div>
   <div id="apiStatus" class="status">Режим: локальний.</div>
+  <div id="apiProblems"></div>
 </section>
 
 <section class="panel">
@@ -125,34 +126,67 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
   const AREA_FULL = {"Підготовка матриць":"Ділянка підготовка — Підготовка матриць","Фарбування":"Фарбування","Вакуумування":"Вакуумування","Склейка виробів":"Ділянка підготовка — Склейка виробів"};
   let api = {url:"", token:""};
   try { api = Object.assign(api, JSON.parse(localStorage.getItem(API_KEY) || "{}")); } catch {}
-  let queue = Promise.resolve();
+  const Q_KEY = "farm-erp-nfc-queue", P_KEY = "farm-erp-nfc-problems";
+  let q = [], problems = [];
+  try { q = JSON.parse(localStorage.getItem(Q_KEY) || "[]"); } catch {}
+  try { problems = JSON.parse(localStorage.getItem(P_KEY) || "[]"); } catch {}
+  let flushing = false, sendingId = null, retryTimer = null;
   function serverOn(){ return !!(api.url && api.token); }
   function apiStatus(msg,type=""){ $("apiStatus").className="status "+type; $("apiStatus").textContent=msg; }
+  function esc(x){ return String(x).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+  function statusLine(){
+    if(!serverOn()){ apiStatus("Режим: локальний."); return; }
+    apiStatus(`Режим: СЕРВЕР. У черзі на відправку: ${q.length}.`, q.length?"":"ok");
+  }
+  function renderProblems(){
+    const box=$("apiProblems");
+    box.innerHTML=problems.length?`<div class="status error"><b>Сервер не прийняв (${problems.length}):</b><br>${problems.map(esc).join("<br>")}<br><button id="apiClear" style="margin-top:8px">Прибрати повідомлення</button></div>`:"";
+    const b=$("apiClear"); if(b) b.onclick=()=>{ problems=[]; saveP(); };
+  }
+  function saveQ(){ try{ localStorage.setItem(Q_KEY,JSON.stringify(q)); }catch{} statusLine(); }
+  function saveP(){ try{ localStorage.setItem(P_KEY,JSON.stringify(problems)); }catch{} renderProblems(); }
   function post(body){
     return fetch(api.url,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},
       body:JSON.stringify(Object.assign({token:api.token},body))}).then(r=>r.json());
   }
   function newId(){ return (crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2,12)); }
-  // Режим сервера: рішення приймає сервер, локальний список лише відображає результат.
-  function serverScan(t, product){
-    const a=area(), requestId=newId();
-    setStatus("Надсилаємо на сервер…");
-    queue=queue.then(async()=>{
-      let r=null;
-      for(let i=0;i<2&&!r;i++){
-        try{ r=await post({action:"scan",area:AREA_FULL[a],tag:t.id,requestId,product:product||undefined}); }
-        catch{ if(i){ setStatus("Немає зв'язку з сервером. НЕ зараховано: піднесіть мітку ще раз.","error"); return; } }
-      }
-      if(r.needChoice){ setStatus("Оберіть, що склеєно.",""); showKeelChoice(t,r.needChoice); return; }
-      if(!r.ok){ setStatus(r.msg||"Помилка сервера.","error"); return; }
-      if(r.cycle!==undefined){
-        if(a==="Склейка виробів") events.push({kind:"glue",tagId:t.id,matrixId:t.part.id,area:a,label:tagLabel(t),product:r.product,time:new Date().toISOString()});
-        else events.push({kind:"half",tagId:t.id,area:a,label:tagLabel(t),time:new Date().toISOString()});
-        save();
-      }
-      setStatus(r.msg,"ok");
-    });
+  // Запис зараховується локально одразу; у режимі сервера він ще й іде в чергу на відправку.
+  function pushEvent(e){
+    if(serverOn()){
+      e.rid=newId(); e.sync="pending";
+      q.push({requestId:e.rid,area:AREA_FULL[e.area],tag:e.tagId,product:e.product||""});
+      saveQ();
+    }
+    events.push(e);
+    save();
+    flush();
   }
+  function scheduleRetry(){
+    if(retryTimer) return;
+    retryTimer=setTimeout(()=>{ retryTimer=null; flush(); },8000);
+  }
+  async function flush(){
+    if(flushing||!serverOn()) return;
+    flushing=true;
+    try{
+      while(q.length){
+        const it=q[0]; sendingId=it.requestId; let r;
+        try{ r=await post({action:"scan",area:it.area,tag:it.tag,requestId:it.requestId,product:it.product||undefined}); }
+        catch{ apiStatus(`Немає зв'язку. У черзі: ${q.length}. Повторимо автоматично.`,"error"); scheduleRetry(); return; }
+        finally{ sendingId=null; }
+        if(!r.ok && /код доступу|Забагато/i.test(r.msg||"")){ apiStatus(r.msg,"error"); return; }
+        q.shift();
+        if(r.ok){ const ev=events.find(e=>e.rid===it.requestId); if(ev) ev.sync="ok"; }
+        else{
+          problems.push(`${it.tag} · ${it.area.replace("Ділянка підготовка — ","")}: ${r.msg||"помилка сервера"}`);
+          events=events.filter(e=>e.rid!==it.requestId);
+          setStatus(`Сервер не прийняв ${it.tag}: ${r.msg||"помилка"}`,"error");
+        }
+        saveQ(); saveP(); save();
+      }
+    } finally { flushing=false; }
+  }
+  window.addEventListener("online",flush);
 
   function load(){ try { events = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); } catch { events=[]; } }
   function save(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(events)); render(); }
@@ -187,13 +221,12 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
   function addScan(id, chosenProduct=null){
     const t=findTag(id);
     if(!t){ setStatus(`Невідома мітка: ${id}. Для прототипу дозволені тільки 12 міток комплекту №17.`,"error"); return; }
-    if(serverOn()){ serverScan(t, chosenProduct); return; }
     if(area()!=="Склейка виробів"){
       if(scannedIds().has(id)){ setStatus(`Повторне сканування не зараховано: ${tagLabel(t)} вже є в ділянці «${area()}».`,"error"); return; }
       const err=orderError(t);
       if(err){ setStatus(err,"error"); return; }
-      events.push({kind:"half",tagId:id,area:area(),label:tagLabel(t),time:new Date().toISOString()});
-      save(); setStatus(`Зараховано: ${tagLabel(t)} · ${area()}.`,"ok"); return;
+      pushEvent({kind:"half",tagId:id,area:area(),label:tagLabel(t),time:new Date().toISOString()});
+      setStatus(`Зараховано: ${tagLabel(t)} · ${area()}.`,"ok"); return;
     }
     const err=orderError(t);
     if(err){ setStatus(err,"error"); return; }
@@ -215,8 +248,8 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
       return;
     }
     if(c[product]>=1){ setStatus(`Ліміт для «${product}» у комплекті №${SET_NO} вже досягнуто. Повтор не зараховано.`,"error"); return; }
-    events.push({kind:"glue",tagId:id,matrixId:t.part.id,area:area(),label:tagLabel(t),product,time:new Date().toISOString()});
-    save(); setStatus(`Склейку записано: ${product}. Джерело: ${tagLabel(t)}.`,"ok");
+    pushEvent({kind:"glue",tagId:id,matrixId:t.part.id,area:area(),label:tagLabel(t),product,time:new Date().toISOString()});
+    setStatus(`Склейку записано: ${product}. Джерело: ${tagLabel(t)}.`,"ok");
   }
 
   function showKeelChoice(t,options){
@@ -242,7 +275,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
       <div class="metric"><span>Повністю склеєний комплект</span><b>${completeSet()?"1":"0"}</b></div>`;
     const done=scannedIds();
     $("taglist").innerHTML=allTags.map(t=>`<div class="tag ${done.has(t.id)?"done":""}"><code>${t.id}</code><br>${tagLabel(t)} ${done.has(t.id)?"✓":""}</div>`).join("");
-    $("log").innerHTML=events.slice().reverse().slice(0,40).map(e=>`<div class="logitem"><b>${e.area}</b> · ${e.kind==="glue"?"Склейка: "+e.product:e.label}<br><span class="small">${new Date(e.time).toLocaleString("uk-UA")} · ${e.tagId}</span></div>`).join("")||"<span class='small'>Операцій ще немає.</span>";
+    $("log").innerHTML=events.slice().reverse().slice(0,40).map(e=>`<div class="logitem"><b>${e.area}</b> · ${e.kind==="glue"?"Склейка: "+e.product:e.label}<br><span class="small">${new Date(e.time).toLocaleString("uk-UA")} · ${e.tagId}${e.sync==="pending"?" · ⏳ у черзі":e.sync==="ok"?" · ✓ на сервері":""}</span></div>`).join("")||"<span class='small'>Операцій ще немає.</span>";
     $("ids").innerHTML=allTags.map(t=>`<div class="tag"><code>${t.id}</code><br>${tagLabel(t)}</div>`).join("");
   }
 
@@ -277,7 +310,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
   }
   function showApi(){
     $("apiUrl").value=api.url||""; $("apiCode").value="";
-    apiStatus(serverOn()?"Режим: СЕРВЕР. Сканування записуються в таблицю («NFC журнал»).":"Режим: локальний.", serverOn()?"ok":"");
+    statusLine();
   }
   $("apiSave").onclick=async()=>{
     const url=$("apiUrl").value.trim(), token=$("apiCode").value.trim();
@@ -288,15 +321,15 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
       const r=await post({action:"login"});
       if(!r.ok){ api=prev; apiStatus(r.msg||"Вхід не виконано.","error"); return; }
       try{ localStorage.setItem(API_KEY,JSON.stringify(api)); }catch{}
-      showApi(); apiStatus(`Підключено: ${r.name}. Режим: СЕРВЕР.`,"ok");
+      showApi(); apiStatus(`Підключено: ${r.name}. Режим: СЕРВЕР.`,"ok"); flush();
     }catch{ api=prev; apiStatus("Немає зв'язку з сервером.","error"); }
   };
-  $("apiOff").onclick=()=>{ api={url:"",token:""}; try{ localStorage.removeItem(API_KEY); }catch{} showApi(); };
+  $("apiOff").onclick=()=>{ if(q.length&&!confirm(`У черзі ${q.length} записів, які ще не передано на сервер. Вони не будуть відправлені. Відключити?`)) return; q=[]; saveQ(); api={url:"",token:""}; try{ localStorage.removeItem(API_KEY); }catch{} showApi(); };
   $("start").onclick=startScan;
   $("stop").onclick=()=>{scanning=false;reader=null;setStatus("Сканування зупинено. Записи збережені на цьому пристрої.");};
   $("area").onchange=()=>{const old=$("keelChoice");if(old)old.remove();render();setStatus(`Вибрана ділянка: ${area()}.`);};
-  $("undo").onclick=()=>{if(!events.length){setStatus("Немає операцій для скасування.");return;}const e=events.pop();save();setStatus(`Скасовано останню операцію: ${e.tagId} · ${e.area}.`,"ok");};
-  $("reset").onclick=()=>{if(confirm("Видалити всі тестові записи цього прототипу на цьому пристрої?")){events=[];save();setStatus("Тестовий комплект очищено.");}};
+  $("undo").onclick=()=>{if(!events.length){setStatus("Немає операцій для скасування.");return;}const last=events[events.length-1];if(last.sync==="ok"||last.rid===sendingId){setStatus("Цей запис уже на сервері або відправляється. Скасуйте його в таблиці «NFC журнал» (колонка «Скасовано»).","error");return;}const e=events.pop();if(e.rid){q=q.filter(x=>x.requestId!==e.rid);saveQ();}save();setStatus(`Скасовано останню операцію: ${e.tagId} · ${e.area}.`,"ok");};
+  $("reset").onclick=()=>{if(confirm("Видалити всі тестові записи цього прототипу на цьому пристрої?")){events=[];q=[];saveQ();save();setStatus("Тестовий комплект очищено на телефоні. Записи на сервері лишилися.");}};
   $("export").onclick=()=>{const blob=new Blob([JSON.stringify({setNo:SET_NO,events},null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`farm-erp-nfc-set-${SET_NO}.json`;a.click();URL.revokeObjectURL(a.href);};
   $("demo").onclick=()=>{
     if(serverOn()){ setStatus("Демо вимкнено в режимі сервера: скануйте справжні мітки.","error"); return; }
@@ -307,7 +340,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     } else if(missing) addScan(missing.id);
     else setStatus("Усі 12 половинок уже відскановані в цій ділянці.");
   };
-  load();render();showApi();
+  load();render();showApi();renderProblems();flush();
 })();
 </script>
 </body>
