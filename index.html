@@ -216,7 +216,11 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     const prev=STAGES[i-1];
     const need=area()==="Склейка виробів"?allTags.filter(x=>x.part.id===t.part.id):[t];
     const missing=need.filter(x=>!passed(x.id,prev));
-    return missing.length?`Пропущено етап «${prev}»: ${missing.map(tagLabel).join("; ")}.`:null;
+    if(!missing.length) return null;
+    const list=missing.map(tagLabel).join("; ");
+    return area()==="Склейка виробів"
+      ?`Для склейки потрібні обидві половинки матриці. Не відскановано в «${prev}»: ${list}.`
+      :`Спершу етап «${prev}»: не відскановано ${list}.`;
   }
 
   function addScan(id, chosenProduct=null){
