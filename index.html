@@ -40,15 +40,15 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
 
 <section class="panel">
   <h2>0. Підключення до сервера (необов'язково)</h2>
-  <p class="note">Без підключення прототип працює локально. Вставте адресу сервера й особистий код (один раз на цьому телефоні).</p>
-  <label for="apiUrl">Адреса сервера</label>
-  <input id="apiUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" style="width:100%;box-sizing:border-box">
-  <label for="apiCode">Код доступу</label>
-  <input id="apiCode" type="password" autocomplete="off" style="width:100%;box-sizing:border-box">
-  <div class="row" style="margin-top:12px">
-    <button id="apiSave" class="primary">Підключити</button>
-    <button id="apiOff">Відключити</button>
+  <div id="apiForm">
+    <p class="note">Без підключення прототип працює локально. Вставте адресу сервера й особистий код (один раз на цьому телефоні).</p>
+    <label for="apiUrl">Адреса сервера</label>
+    <input id="apiUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" style="width:100%;box-sizing:border-box">
+    <label for="apiCode">Код доступу</label>
+    <input id="apiCode" type="password" autocomplete="off" style="width:100%;box-sizing:border-box">
+    <div class="row" style="margin-top:12px"><button id="apiSave" class="primary">Підключити</button></div>
   </div>
+  <div class="row" id="apiOffRow" style="margin-top:12px"><button id="apiOff">Вийти / змінити акаунт</button></div>
   <div id="apiStatus" class="status">Режим: локальний.</div>
   <div id="apiProblems"></div>
 </section>
@@ -134,9 +134,10 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
   function serverOn(){ return !!(api.url && api.token); }
   function apiStatus(msg,type=""){ $("apiStatus").className="status "+type; $("apiStatus").textContent=msg; }
   function esc(x){ return String(x).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+  function saveApi(){ try{ localStorage.setItem(API_KEY,JSON.stringify(api)); }catch{} }
   function statusLine(){
     if(!serverOn()){ apiStatus("Режим: локальний."); return; }
-    apiStatus(`Режим: СЕРВЕР. У черзі на відправку: ${q.length}.`, q.length?"":"ok");
+    apiStatus(`Акаунт: ${api.name||"…"} · режим СЕРВЕР · у черзі на відправку: ${q.length}.`, q.length?"":"ok");
   }
   function renderProblems(){
     const box=$("apiProblems");
@@ -309,7 +310,8 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     }
   }
   function showApi(){
-    $("apiUrl").value=api.url||""; $("apiCode").value="";
+    $("apiUrl").value=serverOn()?"":(api.url||""); $("apiCode").value="";
+    $("apiForm").style.display=serverOn()?"none":""; $("apiOffRow").style.display=serverOn()?"":"none";
     statusLine();
   }
   $("apiSave").onclick=async()=>{
@@ -320,11 +322,11 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     try{
       const r=await post({action:"login"});
       if(!r.ok){ api=prev; apiStatus(r.msg||"Вхід не виконано.","error"); return; }
-      try{ localStorage.setItem(API_KEY,JSON.stringify(api)); }catch{}
-      showApi(); apiStatus(`Підключено: ${r.name}. Режим: СЕРВЕР.`,"ok"); flush();
+      api.name=r.name; saveApi();
+      showApi(); flush();
     }catch{ api=prev; apiStatus("Немає зв'язку з сервером.","error"); }
   };
-  $("apiOff").onclick=()=>{ if(q.length&&!confirm(`У черзі ${q.length} записів, які ще не передано на сервер. Вони не будуть відправлені. Відключити?`)) return; q=[]; saveQ(); api={url:"",token:""}; try{ localStorage.removeItem(API_KEY); }catch{} showApi(); };
+  $("apiOff").onclick=()=>{ if(q.length&&!confirm(`У черзі ${q.length} записів, які ще не передано на сервер. Вони не будуть відправлені. Відключити?`)) return; q=[]; saveQ(); api={url:"",token:""}; try{ localStorage.removeItem(API_KEY); }catch{} showApi(); renderProblems(); };
   $("start").onclick=startScan;
   $("stop").onclick=()=>{scanning=false;reader=null;setStatus("Сканування зупинено. Записи збережені на цьому пристрої.");};
   $("area").onchange=()=>{const old=$("keelChoice");if(old)old.remove();render();setStatus(`Вибрана ділянка: ${area()}.`);};
@@ -341,6 +343,8 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     else setStatus("Усі 12 половинок уже відскановані в цій ділянці.");
   };
   load();render();showApi();renderProblems();flush();
+  // Підключення, збережене до появи імені: дізнаємось ім'я (заодно перевіряємо код)
+  if(serverOn()&&!api.name) post({action:"login"}).then(r=>{ if(r.ok){ api.name=r.name; saveApi(); statusLine(); } else apiStatus(r.msg||"Вхід не виконано.","error"); }).catch(()=>{});
 })();
 </script>
 </body>
