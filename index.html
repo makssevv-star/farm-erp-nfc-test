@@ -389,7 +389,24 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     } else if(missing) addScan(missing.id);
     else setStatus("Усі 12 половинок комплекту уже відскановані в цій ділянці.");
   };
-  load();render();showApi();renderProblems();flush().then(syncState);
+  // Перехід із форми ERP: #s=адреса сервера&t=код&a=дільниця
+  async function fromErp(){
+    const h=new URLSearchParams(location.hash.replace(/^#/,""));
+    const url=h.get("s")||"", token=h.get("t")||"", a=h.get("a")||"";
+    if(!url&&!token&&!a) return;
+    try{ history.replaceState(null,"",location.pathname+location.search); }catch{}
+    if(AREA_SHORT[a]) $("area").value=AREA_SHORT[a];
+    if(/^https:\/\/script\.google\.com\/macros\/s\/[^\s]+\/exec$/.test(url)&&token&&(api.url!==url||api.token!==token)){
+      const prev=api; api={url,token};
+      try{
+        const r=await post({action:"login"});
+        if(!r.ok){ api=prev; apiStatus(r.msg||"Вхід не виконано.","error"); return; }
+        api.name=r.name; saveApi(); showApi();
+      }catch{ api=prev; apiStatus("Немає зв'язку з сервером.","error"); }
+    }
+    render();
+  }
+  load();render();showApi();renderProblems();fromErp().then(()=>flush()).then(syncState);
   // Підключення, збережене до появи імені: дізнаємось ім'я (заодно перевіряємо код)
   if(serverOn()&&!api.name) post({action:"login"}).then(r=>{ if(r.ok){ api.name=r.name; saveApi(); statusLine(); } else apiStatus(r.msg||"Вхід не виконано.","error"); }).catch(()=>{});
 })();
