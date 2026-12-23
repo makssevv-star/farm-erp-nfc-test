@@ -36,7 +36,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
 </head>
 <body>
 <h1>Farm ERP — NFC облік матриць</h1>
-<p class="sub">Комплекти №17–19 · пілот</p>
+<p class="sub">Комплекти №10, 17–19 · пілот</p>
 
 <section class="panel">
   <h2>0. Підключення до сервера (необов'язково)</h2>
@@ -105,7 +105,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
 <script>
 (() => {
   "use strict";
-  const SETS = [17,18,19];
+  const SETS = [10,17,18,19];
   let curSet = 17;
   const STORAGE_KEY = "farm-erp-nfc-prototype-v1";
   const parts = [
@@ -262,7 +262,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
 
   function addScan(id, chosenProduct=null){
     const t=findTag(id);
-    if(!t){ setStatus(`Невідома мітка: ${id}. Дозволені комплекти №${SETS[0]}–${SETS[SETS.length-1]}.`,"error"); return; }
+    if(!t){ setStatus(`Невідома мітка: ${id}. Дозволені комплекти: ${SETS.join(", ")}.`,"error"); return; }
     if(t.set!==curSet){ curSet=t.set; $("setSel").value=String(curSet); }
     // Комплект повністю склеєно — нове сканування підготовки починає новий цикл
     if(area()==="Підготовка матриць"&&setGlueCount(curSet)>=6) events=events.filter(e=>e.set!==curSet);
