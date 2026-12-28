@@ -396,7 +396,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
   $("stop").onclick=()=>{scanning=false;reader=null;setStatus("Сканування зупинено. Записи збережені на цьому пристрої.");};
   $("setSel").innerHTML=SETS.map(n=>`<option value="${n}">Комплект №${n}</option>`).join("");
   $("setSel").onchange=()=>{ curSet=Number($("setSel").value); const old=$("keelChoice"); if(old) old.remove(); render(); setStatus(`Вибрано комплект №${curSet}.`); };
-  $("area").onchange=()=>{const old=$("keelChoice");if(old)old.remove();render();setStatus(`Вибрана ділянка: ${area()}.`);};
+  $("area").onchange=()=>{const old=$("keelChoice");if(old)old.remove();try{localStorage.setItem("farm-erp-nfc-area",area());}catch{}render();setStatus(`Вибрана ділянка: ${area()}.`);};
   $("undo").onclick=()=>{if(!events.length){setStatus("Немає операцій для скасування.");return;}const last=events[events.length-1];if(last.sync==="ok"||last.rid===sendingId){setStatus("Цей запис уже на сервері або відправляється. Скасуйте його в таблиці «NFC журнал» (колонка «Скасовано»).","error");return;}const e=events.pop();if(e.rid){q=q.filter(x=>x.requestId!==e.rid);saveQ();}save();setStatus(`Скасовано останню операцію: ${e.tagId} · ${e.area}.`,"ok");};
   $("reset").onclick=()=>{if(confirm("Видалити всі тестові записи цього прототипу на цьому пристрої?")){events=[];q=[];saveQ();save();setStatus("Тестовий комплект очищено на телефоні. Записи на сервері лишилися.");}};
   $("export").onclick=()=>{const blob=new Blob([JSON.stringify({sets:SETS,events},null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`farm-erp-nfc-events.json`;a.click();URL.revokeObjectURL(a.href);};
@@ -415,7 +415,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     const url=h.get("s")||"", token=h.get("t")||"", a=h.get("a")||"";
     if(!url&&!token&&!a) return;
     try{ history.replaceState(null,"",location.pathname+location.search); }catch{}
-    if(AREA_SHORT[a]) $("area").value=AREA_SHORT[a];
+    if(AREA_SHORT[a]){ $("area").value=AREA_SHORT[a]; try{localStorage.setItem("farm-erp-nfc-area",a);}catch{} }
     if(/^https:\/\/script\.google\.com\/macros\/s\/[^\s]+\/exec$/.test(url)&&token&&(api.url!==url||api.token!==token)){
       const prev=api; api={url,token};
       try{
@@ -426,7 +426,18 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     }
     render();
   }
-  load();render();showApi();renderProblems();fromErp().then(()=>flush()).then(syncState);
+  // iPhone (немає Web NFC): мітка з URL відкриває цю сторінку з ?tag=…; ділянку беремо ту, що обрана востаннє
+  function fromTagLink(){
+    const p=new URLSearchParams(location.search), id=p.get("tag");
+    if(!id) return;
+    try{ p.delete("tag"); history.replaceState(null,"",location.pathname+(p.toString()?"?"+p.toString():"")); }catch{}
+    let a=""; try{ a=localStorage.getItem("farm-erp-nfc-area")||""; }catch{}
+    if(a&&AREA_FULL[a]) $("area").value=a;
+    render();
+    addScan(id.trim());
+    setStatus(`${$("status").textContent} (ділянка: ${area()})`,$("status").className.replace("status","").trim());
+  }
+  load();render();showApi();renderProblems();fromErp().then(()=>syncState()).then(fromTagLink).then(()=>flush());
   // Підключення, збережене до появи імені: дізнаємось ім'я (заодно перевіряємо код)
   if(serverOn()&&!api.name) post({action:"login"}).then(r=>{ if(r.ok){ api.name=r.name; saveApi(); statusLine(); } else apiStatus(r.msg||"Вхід не виконано.","error"); }).catch(()=>{});
 })();
