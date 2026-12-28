@@ -160,7 +160,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     e.set=curSet;
     if(serverOn()){
       e.rid=newId(); e.sync="pending";
-      q.push({requestId:e.rid,area:AREA_FULL[e.area],tag:e.tagId,product:e.product||""});
+      q.push({requestId:e.rid,area:AREA_FULL[e.area],tag:e.tagId,product:e.product||"",manual:!!e.manual});
       saveQ();
     }
     events.push(e);
@@ -177,7 +177,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     try{
       while(q.length){
         const it=q[0]; sendingId=it.requestId; let r;
-        try{ r=await post({action:"scan",area:it.area,tag:it.tag,requestId:it.requestId,product:it.product||undefined}); }
+        try{ r=await post({action:"scan",area:it.area,tag:it.tag,requestId:it.requestId,product:it.product||undefined,manual:it.manual||undefined}); }
         catch{ apiStatus(`Немає зв'язку. У черзі: ${q.length}. Повторимо автоматично.`,"error"); scheduleRetry(); return; }
         finally{ sendingId=null; }
         if(!r.ok && /код доступу|Забагато/i.test(r.msg||"")){ apiStatus(r.msg,"error"); return; }
@@ -260,6 +260,26 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
       :`Спершу етап «${prev}»: не відскановано ${list}.`;
   }
 
+  // Попередній етап не відсканований: якщо його внесли в ERP вручну, його можна зарахувати як виконаний
+  function orderMissing(t){
+    const i=STAGES.indexOf(area()); if(i<1) return [];
+    const prev=STAGES[i-1];
+    const need=area()==="Склейка виробів"?setTags().filter(x=>x.part.id===t.part.id):[t];
+    return need.filter(x=>!passed(x.id,prev));
+  }
+  function showManualConfirm(t,missing,chosen){
+    const old=$("manualConfirm"); if(old) old.remove();
+    const prev=STAGES[STAGES.indexOf(area())-1];
+    const box=document.createElement("div"); box.id="manualConfirm"; box.className="status error";
+    const title=document.createElement("div");
+    title.textContent=`Етап «${prev}» не відскановано: ${missing.map(tagLabel).join("; ")}. Якщо його вже внесено в ERP вручну — зарахувати як виконаний (без нового звіту) і продовжити?`;
+    const yes=document.createElement("button"); yes.className="primary"; yes.style.margin="10px 8px 0 0"; yes.textContent="Так, внесено вручну";
+    yes.onclick=()=>{ box.remove(); missing.forEach(m=>pushEvent({kind:"half",tagId:m.id,area:prev,label:tagLabel(m),time:new Date().toISOString(),manual:true})); addScan(t.id,chosen); };
+    const no=document.createElement("button"); no.textContent="Скасувати"; no.onclick=()=>box.remove();
+    box.append(title,yes,no); $("status").after(box);
+    setStatus(`Потрібне підтвердження: етап «${prev}» не відсканований.`,"error");
+  }
+
   function addScan(id, chosenProduct=null){
     const t=findTag(id);
     if(!t){ setStatus(`Невідома мітка: ${id}. Дозволені комплекти: ${SETS.join(", ")}.`,"error"); return; }
@@ -268,13 +288,13 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     if(area()==="Підготовка матриць"&&setGlueCount(curSet)>=6) events=events.filter(e=>e.set!==curSet);
     if(area()!=="Склейка виробів"){
       if(scannedIds().has(id)){ setStatus(`Повторне сканування не зараховано: ${tagLabel(t)} вже є в ділянці «${area()}».`,"error"); return; }
-      const err=orderError(t);
-      if(err){ setStatus(err,"error"); return; }
+      const miss=orderMissing(t);
+      if(miss.length){ showManualConfirm(t,miss,null); return; }
       pushEvent({kind:"half",tagId:id,area:area(),label:tagLabel(t),time:new Date().toISOString()});
       setStatus(`Зараховано: ${tagLabel(t)} · ${area()}.`,"ok"); return;
     }
-    const err=orderError(t);
-    if(err){ setStatus(err,"error"); return; }
+    const miss=orderMissing(t);
+    if(miss.length){ showManualConfirm(t,miss,chosenProduct); return; }
     let product=t.part.product;
     if(t.part.keel){
       if(!chosenProduct){
