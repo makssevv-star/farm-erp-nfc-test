@@ -272,8 +272,8 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     const prev=STAGES[STAGES.indexOf(area())-1];
     const box=document.createElement("div"); box.id="manualConfirm"; box.className="status error";
     const title=document.createElement("div");
-    title.textContent=`Етап «${prev}» не відскановано: ${missing.map(tagLabel).join("; ")}. Якщо його вже внесено в ERP вручну — зарахувати як виконаний (без нового звіту) і продовжити?`;
-    const yes=document.createElement("button"); yes.className="primary"; yes.style.margin="10px 8px 0 0"; yes.textContent="Так, внесено вручну";
+    title.textContent=`Етап «${prev}» не відскановано: ${missing.map(tagLabel).join("; ")}. Якщо його вже внесено в ERP вручну, сервер перевірить звіт у журналі й зарахує етап без нового звіту. Перевірити?`;
+    const yes=document.createElement("button"); yes.className="primary"; yes.style.margin="10px 8px 0 0"; yes.textContent="Перевірити в ERP й зарахувати";
     yes.onclick=()=>{ box.remove(); missing.forEach(m=>pushEvent({kind:"half",tagId:m.id,area:prev,label:tagLabel(m),time:new Date().toISOString(),manual:true})); addScan(t.id,chosen); };
     const no=document.createElement("button"); no.textContent="Скасувати"; no.onclick=()=>box.remove();
     box.append(title,yes,no); $("status").after(box);
