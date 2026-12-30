@@ -205,7 +205,15 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
       // Склеєні повністю цикли не показуємо: вони завершені
       const glue=r.events.filter(x=>x.area===AREA_FULL["Склейка виробів"]);
       const doneCycles=new Set([...new Set(glue.map(x=>x.cycle))].filter(c=>glue.filter(x=>x.cycle===c).length>=6));
-      r.events.filter(x=>!doneCycles.has(x.cycle)).forEach(x=>all.push(x));
+      // Матриця вже склеєна в цьому циклі: її половинки цього циклу не показуємо (новий цикл починається з підготовки)
+      const gluedMax={};
+      glue.forEach(x=>{ const t=findTag(x.tag); if(t) gluedMax[t.part.id]=Math.max(gluedMax[t.part.id]||0,x.cycle); });
+      r.events.filter(x=>{
+        if(doneCycles.has(x.cycle)) return false;
+        if(x.area===AREA_FULL["Склейка виробів"]) return true;
+        const t=findTag(x.tag);
+        return !(t&&x.cycle<=(gluedMax[t.part.id]||0));
+      }).forEach(x=>all.push(x));
     }
     events=all.map(x=>{
       const t=findTag(x.tag); if(!t) return null;
