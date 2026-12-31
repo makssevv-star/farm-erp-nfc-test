@@ -270,6 +270,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
 
   // Попередній етап не відсканований: якщо його внесли в ERP вручну, його можна зарахувати як виконаний
   function orderMissing(t){
+    if(serverOn()) return [];   // сервер сам перевіряє попередній етап: скани або звіти ERP
     const i=STAGES.indexOf(area()); if(i<1) return [];
     const prev=STAGES[i-1];
     const need=area()==="Склейка виробів"?setTags().filter(x=>x.part.id===t.part.id):[t];
@@ -295,7 +296,7 @@ ul{padding-left:20px;margin:8px 0}li{margin:5px 0}
     // Комплект повністю склеєно — нове сканування підготовки починає новий цикл
     if(area()==="Підготовка матриць"&&setGlueCount(curSet)>=6) events=events.filter(e=>e.set!==curSet);
     if(area()!=="Склейка виробів"){
-      if(scannedIds().has(id)){ setStatus(`Повторне сканування не зараховано: ${tagLabel(t)} вже є в ділянці «${area()}».`,"error"); return; }
+      if(!(serverOn()&&area()==="Підготовка матриць")&&scannedIds().has(id)){ setStatus(`Повторне сканування не зараховано: ${tagLabel(t)} вже є в ділянці «${area()}».`,"error"); return; }
       const miss=orderMissing(t);
       if(miss.length){ showManualConfirm(t,miss,null); return; }
       pushEvent({kind:"half",tagId:id,area:area(),label:tagLabel(t),time:new Date().toISOString()});
